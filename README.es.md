@@ -3,7 +3,7 @@
 [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
 Un bot de Telegram que envía los tipos de cambio oficiales del **dólar (USD),
-el euro (EUR) y el yuan (CNY)** frente al rublo cada día a las **5:00 de la
+el euro (EUR), la libra esterlina (GBP) y el yuan (CNY)** frente al rublo cada día a las **5:00 de la
 mañana en la zona horaria local de cada usuario**. Los tipos de cambio
 provienen del **Banco de Rusia** (a través del feed JSON gratuito
 [cbr-xml-daily.ru](https://www.cbr-xml-daily.ru/)), se consultan una vez al día
@@ -14,11 +14,11 @@ Los mensajes del bot están en ruso.
 
 ## Características
 
-- Envío diario de USD/RUB, EUR/RUB y CNY/RUB a las 5:00 en la zona horaria de cada usuario
+- Envío diario de USD/RUB, EUR/RUB, GBP/RUB y CNY/RUB a las 5:00 en la zona horaria de cada usuario
 - Tipos de cambio oficiales del Banco de Rusia: una solicitud al día (05:00 MSK), con caché
-- Selector de zona horaria con botones inline: desplazamientos UTC
-  (`UTC+03:00`, `UTC+05:30`, …) con paginación; también se puede escribir
-  el nombre IANA de la zona (p. ej., `Asia/Yekaterinburg`)
+- Selector de zona horaria con botones inline: todos los desplazamientos UTC
+  presentes en la base IANA, ordenados de forma ascendente, con paginación;
+  también se puede escribir el nombre IANA de la zona (p. ej., `Asia/Yekaterinburg`)
 - Teclado de respuesta con «Изменить часовой пояс» (cambiar la zona horaria)
 - Una tarea programada por zona horaria: escala bien con muchos usuarios
 - Almacenamiento en SQLite (asíncrono con `aiosqlite`): los suscriptores sobreviven a los reinicios
@@ -31,7 +31,7 @@ Los mensajes del bot están en ruso.
 ## Cómo funciona
 
 1. Una vez al día, a las **05:00 MSK**, el bot consulta los tipos oficiales de
-   USD, EUR y CNY en el [feed del Banco de Rusia](https://www.cbr-xml-daily.ru/daily_json.js)
+   USD, EUR, GBP y CNY en el [feed del Banco de Rusia](https://www.cbr-xml-daily.ru/daily_json.js)
    y los guarda en caché para el resto del día.
 2. El usuario elige su desplazamiento UTC con botones inline (o envía un
    nombre de zona IANA como `Europe/Moscow`). El bot asigna el desplazamiento

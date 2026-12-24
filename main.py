@@ -3,7 +3,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 import aiohttp
 import aiosqlite
@@ -73,47 +73,52 @@ CBR_URL = "https://www.cbr-xml-daily.ru/daily_json.js"
 CURRENCIES = (
     ("USD", "💵", "Доллар"),
     ("EUR", "💶", "Евро"),
+    ("GBP", "💷", "Фунт"),
     ("CNY", "💴", "Юань"),
 )
 
 CHANGE_TZ_BUTTON = "🕒 Изменить часовой пояс"
 
-# representative zones covering every common UTC offset, in preference order
-OFFSET_ZONES = (
-    "UTC",
-    "Europe/Moscow",
-    "Europe/Paris",
-    "Europe/Kyiv",
-    "Europe/London",
-    "Asia/Dubai",
-    "Asia/Yekaterinburg",
-    "Asia/Kolkata",
-    "Asia/Kathmandu",
-    "Asia/Dhaka",
-    "Asia/Yangon",
-    "Asia/Bangkok",
-    "Asia/Shanghai",
-    "Asia/Tokyo",
-    "Australia/Adelaide",
-    "Australia/Sydney",
-    "Pacific/Noumea",
-    "Pacific/Auckland",
-    "Pacific/Apia",
-    "Pacific/Kiritimati",
-    "Pacific/Midway",
-    "Pacific/Honolulu",
-    "America/Anchorage",
-    "America/Los_Angeles",
-    "America/Denver",
-    "America/Chicago",
-    "America/New_York",
-    "America/Halifax",
-    "America/St_Johns",
-    "America/Sao_Paulo",
-    "Atlantic/South_Georgia",
-    "Atlantic/Azores",
-    "Asia/Kabul",
-    "Asia/Tehran",
+# preferred representative zone per offset; other offsets are covered
+# automatically from the full IANA database
+PREFERRED_ZONES = (
+    "Pacific/Midway",        # UTC-11
+    "Pacific/Honolulu",      # UTC-10
+    "America/Anchorage",     # UTC-9
+    "America/Los_Angeles",   # UTC-8
+    "America/Denver",        # UTC-7
+    "America/Chicago",       # UTC-6
+    "America/New_York",      # UTC-5
+    "America/Halifax",       # UTC-4
+    "America/St_Johns",      # UTC-3:30
+    "America/Sao_Paulo",     # UTC-3
+    "Atlantic/South_Georgia",# UTC-2
+    "Atlantic/Azores",       # UTC-1
+    "UTC",                   # UTC+0
+    "Europe/London",         # UTC+0 / +1 (DST)
+    "Europe/Paris",          # UTC+1 / +2 (DST)
+    "Europe/Kyiv",           # UTC+2 / +3 (DST)
+    "Europe/Moscow",         # UTC+3
+    "Asia/Tehran",           # UTC+3:30
+    "Asia/Dubai",            # UTC+4
+    "Asia/Kabul",            # UTC+4:30
+    "Asia/Yekaterinburg",    # UTC+5
+    "Asia/Kolkata",          # UTC+5:30
+    "Asia/Kathmandu",        # UTC+5:45
+    "Asia/Dhaka",            # UTC+6
+    "Asia/Yangon",           # UTC+6:30
+    "Asia/Bangkok",          # UTC+7
+    "Asia/Shanghai",         # UTC+8
+    "Asia/Tokyo",            # UTC+9
+    "Australia/Darwin",      # UTC+9:30
+    "Asia/Vladivostok",      # UTC+10
+    "Australia/Adelaide",    # UTC+9:30 / +10:30 (DST)
+    "Australia/Sydney",      # UTC+10 / +11 (DST)
+    "Asia/Magadan",          # UTC+11
+    "Asia/Kamchatka",        # UTC+12
+    "Pacific/Auckland",      # UTC+12 / +13 (DST)
+    "Pacific/Apia",          # UTC+13
+    "Pacific/Kiritimati",    # UTC+14
 )
 
 OFFSET_PAGE_SIZE = 8
@@ -300,13 +305,34 @@ def format_offset(minutes: int) -> str:
 
 
 def current_offset_options() -> list[tuple[int, str]]:
-    """Return sorted (offset in minutes, representative zone) pairs."""
+    """All UTC offsets present in the IANA database right now, ascending.
+
+    Preferred representative zones win; remaining offsets get a fallback
+    zone from the full database, so no offset (e.g. UTC+10) can be missing.
+    """
     now = datetime.now(timezone.utc)
+
+    def offset_minutes(name: str) -> int | None:
+        try:
+            off = now.astimezone(ZoneInfo(name)).utcoffset() or timedelta(0)
+            return int(off.total_seconds() // 60)
+        except Exception:
+            return None
+
     options: dict[int, str] = {}
-    for name in OFFSET_ZONES:
-        offset = now.astimezone(ZoneInfo(name)).utcoffset() or timedelta(0)
-        minutes = int(offset.total_seconds() // 60)
-        options.setdefault(minutes, name)
+    for name in PREFERRED_ZONES:
+        minutes = offset_minutes(name)
+        if minutes is not None:
+            options.setdefault(minutes, name)
+
+    for name in sorted(available_timezones()):
+        # skip synthetic/deprecated names as representatives
+        if name.startswith(("Etc/", "Antarctica/")) or "/" not in name:
+            continue
+        minutes = offset_minutes(name)
+        if minutes is not None:
+            options.setdefault(minutes, name)
+
     return sorted(options.items())
 
 
@@ -414,7 +440,8 @@ async def broadcast_to_timezone(tz_name: str) -> None:
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message) -> None:
     await message.answer(
-        "👋 Я присылаю курсы доллара, евро и юаня к рублю каждый день в 5:00 утра "
+        "👋 Я присылаю курсы доллара, евро, фунта стерлингов и юаня к рублю "
+        "каждый день в 5:00 утра "
         "по вашему времени.\n\n"
         "Нажмите «🕒 Изменить часовой пояс» и выберите свою разницу от UTC, "
         "или напишите название пояса, например: <code>Europe/Moscow</code>.",

@@ -2,7 +2,7 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md)
 
-A Telegram bot that sends the official **USD, EUR and CNY** exchange rates
+A Telegram bot that sends the official **USD, EUR, GBP and CNY** exchange rates
 against the ruble every day at **5:00 AM in each user's local timezone**.
 Rates come from the **Bank of Russia** (via the free
 [cbr-xml-daily.ru](https://www.cbr-xml-daily.ru/) JSON feed), are fetched once
@@ -11,10 +11,11 @@ anyone.
 
 ## Features
 
-- Daily USD/RUB, EUR/RUB and CNY/RUB rates at 5:00 AM in each user's own timezone
+- Daily USD/RUB, EUR/RUB, GBP/RUB and CNY/RUB rates at 5:00 AM in each user's own timezone
 - Official Bank of Russia rates — one request per day (05:00 MSK), cached
-- Inline timezone picker: buttons with UTC offsets (`UTC+03:00`, `UTC+05:30`, …)
-  and pagination; typing an IANA zone name (e.g. `Asia/Yekaterinburg`) also works
+- Inline timezone picker: all UTC offsets currently present in the IANA
+  database, sorted ascending, with pagination; typing an IANA zone name
+  (e.g. `Asia/Yekaterinburg`) also works
 - Reply keyboard with «Изменить часовой пояс» (change timezone)
 - One scheduled job per timezone — scales cleanly across many users
 - SQLite storage (async via `aiosqlite`) — subscribers survive restarts
@@ -28,7 +29,7 @@ Bot UI messages are in Russian.
 
 ## How it works
 
-1. Once a day at **05:00 MSK**, the bot fetches the official USD, EUR and CNY
+1. Once a day at **05:00 MSK**, the bot fetches the official USD, EUR, GBP and CNY
    rates from the [Bank of Russia feed](https://www.cbr-xml-daily.ru/daily_json.js)
    and caches them for the rest of the day.
 2. A user picks a UTC offset with inline buttons (or sends an IANA timezone
