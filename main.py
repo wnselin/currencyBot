@@ -76,7 +76,6 @@ CURRENCIES = (
     ("CNY", "💴", "Юань"),
 )
 
-RATES_BUTTON = "💰 Курсы сейчас"
 CHANGE_TZ_BUTTON = "🕒 Изменить часовой пояс"
 
 # representative zones covering every common UTC offset, in preference order
@@ -127,7 +126,6 @@ scheduler = AsyncIOScheduler()
 
 main_keyboard = ReplyKeyboardMarkup(
     keyboard=[
-        [KeyboardButton(text=RATES_BUTTON)],
         [KeyboardButton(text=CHANGE_TZ_BUTTON)],
     ],
     resize_keyboard=True,
@@ -279,7 +277,7 @@ async def refresh_rate_cache() -> None:
     )
 
 
-async def build_rate_message(greeting: bool = True) -> str:
+async def build_rate_message() -> str:
     today = datetime.now(timezone.utc).astimezone(REFRESH_TZ).strftime("%d.%m.%Y")
     if rate_cache["rates"] is None or rate_cache["date"] != today:
         await refresh_rate_cache()
@@ -287,10 +285,7 @@ async def build_rate_message(greeting: bool = True) -> str:
     if rate_cache["rates"] is None:
         return "⚠️ Не удалось получить актуальные курсы. Попробуйте позже."
 
-    lines = []
-    if greeting:
-        lines.append("💰 <b>Доброе утро!</b>\n")
-    lines.append(f"Курсы ЦБ РФ на <b>{rate_cache['date']}</b>:\n")
+    lines = ["💰 <b>Доброе утро!</b>\n", f"Курсы ЦБ РФ на <b>{rate_cache['date']}</b>:\n"]
     for code, emoji, name in CURRENCIES:
         value = f"{rate_cache['rates'][code]:.2f}".replace(".", ",")
         lines.append(f"{emoji} {name}: <b>{value} ₽</b>")
@@ -349,8 +344,8 @@ def offset_keyboard(page: int) -> InlineKeyboardMarkup:
 
 
 TZ_PROMPT = (
-    "🕒 Выбери свою разницу от UTC кнопкой ниже.\n\n"
-    "Если знаешь точное название часового пояса, просто напиши его, "
+    "🕒 Выберите свою разницу от UTC кнопкой ниже.\n\n"
+    "Если вы знаете точное название часового пояса, просто напишите его, "
     "например: <code>Asia/Yekaterinburg</code>."
 )
 
@@ -420,27 +415,9 @@ async def broadcast_to_timezone(tz_name: str) -> None:
 async def cmd_start(message: types.Message) -> None:
     await message.answer(
         "👋 Я присылаю курсы доллара, евро и юаня к рублю каждый день в 5:00 утра "
-        "по твоему времени.\n\n"
-        "Нажми «🕒 Изменить часовой пояс» и выбери свою разницу от UTC, "
-        "или напиши название пояса, например: <code>Europe/Moscow</code>.",
-        parse_mode="HTML",
-        reply_markup=main_keyboard,
-    )
-
-
-@dp.message(Command("rate"))
-async def cmd_rate(message: types.Message) -> None:
-    await message.answer(
-        await build_rate_message(greeting=False),
-        parse_mode="HTML",
-        reply_markup=main_keyboard,
-    )
-
-
-@dp.message(F.text == RATES_BUTTON)
-async def btn_rates(message: types.Message) -> None:
-    await message.answer(
-        await build_rate_message(greeting=False),
+        "по вашему времени.\n\n"
+        "Нажмите «🕒 Изменить часовой пояс» и выберите свою разницу от UTC, "
+        "или напишите название пояса, например: <code>Europe/Moscow</code>.",
         parse_mode="HTML",
         reply_markup=main_keyboard,
     )
@@ -482,13 +459,13 @@ async def cb_tz_offset(callback: types.CallbackQuery) -> None:
     minutes = int(callback.data.split(":", 1)[1])
     zone = dict(current_offset_options()).get(minutes)
     if zone is None:
-        await callback.answer("Смещения изменились, открой список заново", show_alert=True)
+        await callback.answer("Смещения изменились, откройте список заново", show_alert=True)
         return
 
     await save_timezone(callback.from_user.id, zone)
     await callback.message.edit_text(
         f"✅ Часовой пояс сохранён: <code>{zone}</code> ({format_offset(minutes)})\n\n"
-        f"Курсы будут приходить каждый день в 5:00 утра по твоему времени.",
+        f"Курсы будут приходить каждый день в 5:00 утра по вашему времени.",
         parse_mode="HTML",
     )
     await callback.answer("Сохранено!")

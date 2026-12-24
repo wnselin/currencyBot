@@ -19,8 +19,7 @@ Los mensajes del bot están en ruso.
 - Selector de zona horaria con botones inline: desplazamientos UTC
   (`UTC+03:00`, `UTC+05:30`, …) con paginación; también se puede escribir
   el nombre IANA de la zona (p. ej., `Asia/Yekaterinburg`)
-- Teclado de respuesta con «Курсы сейчас» (tipos de cambio al instante) y
-  «Изменить часовой пояс» (cambiar la zona horaria)
+- Teclado de respuesta con «Изменить часовой пояс» (cambiar la zona horaria)
 - Una tarea programada por zona horaria: escala bien con muchos usuarios
 - Almacenamiento en SQLite (asíncrono con `aiosqlite`): los suscriptores sobreviven a los reinicios
 - Copias de seguridad automáticas de la base de datos a las 03:00 MSK, con retención
@@ -139,8 +138,6 @@ journalctl -u tgbot -f
 | Comando / botón | Descripción |
 |---|---|
 | `/start` | Saludo, teclado y configuración de la zona horaria |
-| `/rate` | Tipos de cambio USD/EUR/CNY al instante |
-| 💰 Курсы сейчас | Igual que `/rate` |
 | 🕒 Изменить часовой пояс | Botones inline con desplazamientos UTC y paginación |
 
 Cualquier mensaje de texto se interpreta como un nombre de zona horaria IANA

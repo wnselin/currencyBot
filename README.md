@@ -15,8 +15,7 @@ anyone.
 - Official Bank of Russia rates — one request per day (05:00 MSK), cached
 - Inline timezone picker: buttons with UTC offsets (`UTC+03:00`, `UTC+05:30`, …)
   and pagination; typing an IANA zone name (e.g. `Asia/Yekaterinburg`) also works
-- Reply keyboard with «Курсы сейчас» (rates on demand) and
-  «Изменить часовой пояс» (change timezone)
+- Reply keyboard with «Изменить часовой пояс» (change timezone)
 - One scheduled job per timezone — scales cleanly across many users
 - SQLite storage (async via `aiosqlite`) — subscribers survive restarts
 - Automatic daily database backups at 03:00 MSK, with retention
@@ -135,8 +134,6 @@ journalctl -u tgbot -f
 | Command / button | Description |
 |---|---|
 | `/start` | Greeting, reply keyboard and timezone prompt |
-| `/rate` | Current USD/EUR/CNY rates on demand |
-| 💰 Курсы сейчас | Same as `/rate` |
 | 🕒 Изменить часовой пояс | Inline keyboard with UTC offsets and pagination |
 
 Any plain text message is interpreted as an IANA timezone name
