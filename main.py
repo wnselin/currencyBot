@@ -299,7 +299,7 @@ async def build_rate_message() -> str:
 
 # timezone keyboard
 def format_offset(minutes: int) -> str:
-    sign = "+" if minutes >= 0 else "-"
+    sign = "+" if minutes >= 0 else "−"
     hours, mins = divmod(abs(minutes), 60)
     return f"UTC{sign}{hours:02d}:{mins:02d}"
 
