@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 from zoneinfo import ZoneInfo
 
@@ -9,13 +9,17 @@ import aiohttp
 import aiosqlite
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from dotenv import load_dotenv
 
-# ---------- setup ----------
+# setup
 load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -47,10 +51,10 @@ DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "bot.db"))
 BACKUP_DIR = os.getenv("BACKUP_DIR", os.path.join(BASE_DIR, "backups"))
 BACKUP_KEEP = int(os.getenv("BACKUP_KEEP", "7"))
 
-# rate cache: {"value": float | None, "date": "YYYY-MM-DD" | None}
-rate_cache: dict = {"value": None, "date": None}
+# rate cache: {"rates": {"USD": float, ...} | None, "date": "DD.MM.YYYY" | None}
+rate_cache: dict = {"rates": None, "date": None}
 
-# in-memory mirror of the DB for fast broadcast lookups: {user_id: "Europe/Moscow"}
+# in memory mirror of the DB for fast broadcast lookups: {user_id: "Europe/Moscow"}
 user_timezones: dict[int, str] = {}
 
 # single shared DB connection, opened in main()
@@ -65,18 +69,72 @@ BACKUP_MINUTE = 0
 
 SEND_DELAY = 0.5
 
+CBR_URL = "https://www.cbr-xml-daily.ru/daily_json.js"
+CURRENCIES = (
+    ("USD", "💵", "Доллар"),
+    ("EUR", "💶", "Евро"),
+    ("CNY", "💴", "Юань"),
+)
+
+RATES_BUTTON = "💰 Курсы сейчас"
+CHANGE_TZ_BUTTON = "🕒 Изменить часовой пояс"
+
+# representative zones covering every common UTC offset, in preference order
+OFFSET_ZONES = (
+    "UTC",
+    "Europe/Moscow",
+    "Europe/Paris",
+    "Europe/Kyiv",
+    "Europe/London",
+    "Asia/Dubai",
+    "Asia/Yekaterinburg",
+    "Asia/Kolkata",
+    "Asia/Kathmandu",
+    "Asia/Dhaka",
+    "Asia/Yangon",
+    "Asia/Bangkok",
+    "Asia/Shanghai",
+    "Asia/Tokyo",
+    "Australia/Adelaide",
+    "Australia/Sydney",
+    "Pacific/Noumea",
+    "Pacific/Auckland",
+    "Pacific/Apia",
+    "Pacific/Kiritimati",
+    "Pacific/Midway",
+    "Pacific/Honolulu",
+    "America/Anchorage",
+    "America/Los_Angeles",
+    "America/Denver",
+    "America/Chicago",
+    "America/New_York",
+    "America/Halifax",
+    "America/St_Johns",
+    "America/Sao_Paulo",
+    "Atlantic/South_Georgia",
+    "Atlantic/Azores",
+    "Asia/Kabul",
+    "Asia/Tehran",
+)
+
+OFFSET_PAGE_SIZE = 8
+
 _broadcast_lock = asyncio.Lock()
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 scheduler = AsyncIOScheduler()
 
+main_keyboard = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text=RATES_BUTTON)],
+        [KeyboardButton(text=CHANGE_TZ_BUTTON)],
+    ],
+    resize_keyboard=True,
+)
 
-class UserState(StatesGroup):
-    waiting_for_timezone = State()
 
-
-# ---------- db helpers ----------
+# db helpers
 def db() -> aiosqlite.Connection:
     """Return the active DB connection or raise if not initialized."""
     if _db is None:
@@ -84,7 +142,7 @@ def db() -> aiosqlite.Connection:
     return _db
 
 
-# ---------- database ----------
+# database
 async def db_init() -> None:
     """Open the connection and create the users table if missing."""
     global _db
@@ -181,50 +239,141 @@ def _prune_backups() -> None:
         pass
 
 
-# ---------- rate fetching ----------
-async def fetch_usd_rub() -> float | None:
-    url = "https://api.coingecko.com/api/v3/simple/price"
-    params = {"ids": "usd-coin", "vs_currencies": "rub"}
+# rate fetching
+async def fetch_cbr_rates() -> dict[str, float] | None:
+    """Fetch official USD, EUR and CNY rates from the Bank of Russia."""
     timeout = aiohttp.ClientTimeout(total=15)
     try:
         async with aiohttp.ClientSession() as session:
-            async with session.get(url, params=params, timeout=timeout) as resp:
+            async with session.get(CBR_URL, timeout=timeout) as resp:
                 if resp.status != 200:
-                    logger.warning("CoinGecko returned status %s", resp.status)
+                    logger.warning("CBR feed returned status %s", resp.status)
                     return None
-                data = await resp.json()
-                return data.get("usd-coin", {}).get("rub")
-    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-        logger.error("Failed to fetch rate: %s", e)
+                data = await resp.json(content_type=None)
+                valute = data.get("Valute", {})
+                rates: dict[str, float] = {}
+                for code, _, _ in CURRENCIES:
+                    item = valute.get(code)
+                    if not item:
+                        logger.warning("CBR feed has no %s entry", code)
+                        return None
+                    rates[code] = float(item["Value"]) / float(item["Nominal"])
+                return rates
+    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, ValueError) as e:
+        logger.error("Failed to fetch rates: %s", e)
         return None
 
 
 async def refresh_rate_cache() -> None:
-    rate = await fetch_usd_rub()
-    if rate is None:
+    rates = await fetch_cbr_rates()
+    if rates is None:
         logger.warning("Rate cache refresh skipped: no data")
         return
     now_msk = datetime.now(timezone.utc).astimezone(REFRESH_TZ)
-    rate_cache["value"] = rate
+    rate_cache["rates"] = rates
     rate_cache["date"] = now_msk.strftime("%d.%m.%Y")
-    logger.info("Rate cache refreshed: %.2f RUB on %s", rate, rate_cache["date"])
-
-
-async def build_rate_message() -> str:
-    today = datetime.now(timezone.utc).astimezone(REFRESH_TZ).strftime("%d.%m.%Y")
-    if rate_cache["value"] is None or rate_cache["date"] != today:
-        await refresh_rate_cache()
-
-    if rate_cache["value"] is None:
-        return "⚠️ Не удалось получить актуальный курс. Попробуйте позже."
-
-    return (
-        f"💰 <b>Доброе утро!</b>\n\n"
-        f"Текущий курс: <b>{rate_cache['value']:.2f} ₽</b>"
+    logger.info(
+        "Rate cache refreshed on %s: %s",
+        rate_cache["date"],
+        ", ".join(f"{code}={value:.2f}" for code, value in rates.items()),
     )
 
 
-# ---------- sending ----------
+async def build_rate_message(greeting: bool = True) -> str:
+    today = datetime.now(timezone.utc).astimezone(REFRESH_TZ).strftime("%d.%m.%Y")
+    if rate_cache["rates"] is None or rate_cache["date"] != today:
+        await refresh_rate_cache()
+
+    if rate_cache["rates"] is None:
+        return "⚠️ Не удалось получить актуальные курсы. Попробуйте позже."
+
+    lines = []
+    if greeting:
+        lines.append("💰 <b>Доброе утро!</b>\n")
+    lines.append(f"Курсы ЦБ РФ на <b>{rate_cache['date']}</b>:\n")
+    for code, emoji, name in CURRENCIES:
+        value = f"{rate_cache['rates'][code]:.2f}".replace(".", ",")
+        lines.append(f"{emoji} {name}: <b>{value} ₽</b>")
+    return "\n".join(lines)
+
+
+# timezone keyboard
+def format_offset(minutes: int) -> str:
+    sign = "+" if minutes >= 0 else "−"
+    hours, mins = divmod(abs(minutes), 60)
+    return f"UTC{sign}{hours:02d}:{mins:02d}"
+
+
+def current_offset_options() -> list[tuple[int, str]]:
+    """Return sorted (offset in minutes, representative zone) pairs."""
+    now = datetime.now(timezone.utc)
+    options: dict[int, str] = {}
+    for name in OFFSET_ZONES:
+        offset = now.astimezone(ZoneInfo(name)).utcoffset() or timedelta(0)
+        minutes = int(offset.total_seconds() // 60)
+        options.setdefault(minutes, name)
+    return sorted(options.items())
+
+
+def offset_keyboard(page: int) -> InlineKeyboardMarkup:
+    options = current_offset_options()
+    total_pages = max(1, (len(options) + OFFSET_PAGE_SIZE - 1) // OFFSET_PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    chunk = options[page * OFFSET_PAGE_SIZE:(page + 1) * OFFSET_PAGE_SIZE]
+
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for minutes, _zone in chunk:
+        row.append(
+            InlineKeyboardButton(
+                text=format_offset(minutes),
+                callback_data=f"tzoff:{minutes}",
+            )
+        )
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+
+    nav: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"tzpage:{page - 1}"))
+    nav.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="tznoop"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"tzpage:{page + 1}"))
+    rows.append(nav)
+    rows.append([InlineKeyboardButton(text="✖️ Закрыть", callback_data="tzclose")])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+TZ_PROMPT = (
+    "🕒 Выбери свою разницу от UTC кнопкой ниже.\n\n"
+    "Если знаешь точное название часового пояса, просто напиши его, "
+    "например: <code>Asia/Yekaterinburg</code>."
+)
+
+
+async def save_timezone(user_id: int, tz_name: str) -> None:
+    """Persist the subscription and (re)schedule the broadcast job."""
+    user_timezones[user_id] = tz_name
+    await db_upsert_user(user_id, tz_name)
+
+    # one job per timezone: idempotent, safe to call repeatedly
+    scheduler.add_job(
+        broadcast_to_timezone,
+        trigger="cron",
+        hour=REFRESH_HOUR,
+        minute=REFRESH_MINUTE,
+        args=[tz_name],
+        id=f"tz_{tz_name}",
+        replace_existing=True,
+        timezone=ZoneInfo(tz_name),
+    )
+
+
+# sending
 async def send_to_user(user_id: int, text: str) -> bool:
     try:
         await bot.send_message(user_id, text, parse_mode="HTML")
@@ -266,24 +415,93 @@ async def broadcast_to_timezone(tz_name: str) -> None:
         logger.info("Broadcast to %s finished", tz_name)
 
 
-# ---------- handlers ----------
+# handlers
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message) -> None:
     await message.answer(
-        "👋 Я буду присылать курс доллара к рублю каждый день в 5:00 утра.\n\n"
-        "Сначала укажи свой часовой пояс. Например: <code>Europe/Moscow</code>, "
-        "<code>Europe/Kyiv</code> или <code>Asia/Yekaterinburg</code>.",
+        "👋 Я присылаю курсы доллара, евро и юаня к рублю каждый день в 5:00 утра "
+        "по твоему времени.\n\n"
+        "Нажми «🕒 Изменить часовой пояс» и выбери свою разницу от UTC, "
+        "или напиши название пояса, например: <code>Europe/Moscow</code>.",
         parse_mode="HTML",
+        reply_markup=main_keyboard,
     )
 
 
+@dp.message(Command("rate"))
+async def cmd_rate(message: types.Message) -> None:
+    await message.answer(
+        await build_rate_message(greeting=False),
+        parse_mode="HTML",
+        reply_markup=main_keyboard,
+    )
+
+
+@dp.message(F.text == RATES_BUTTON)
+async def btn_rates(message: types.Message) -> None:
+    await message.answer(
+        await build_rate_message(greeting=False),
+        parse_mode="HTML",
+        reply_markup=main_keyboard,
+    )
+
+
+@dp.message(F.text == CHANGE_TZ_BUTTON)
+async def btn_change_tz(message: types.Message) -> None:
+    await message.answer(
+        TZ_PROMPT,
+        parse_mode="HTML",
+        reply_markup=offset_keyboard(0),
+    )
+
+
+@dp.callback_query(F.data.startswith("tzpage:"))
+async def cb_tz_page(callback: types.CallbackQuery) -> None:
+    page = int(callback.data.split(":", 1)[1])
+    await callback.message.edit_text(
+        TZ_PROMPT,
+        parse_mode="HTML",
+        reply_markup=offset_keyboard(page),
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "tznoop")
+async def cb_tz_noop(callback: types.CallbackQuery) -> None:
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "tzclose")
+async def cb_tz_close(callback: types.CallbackQuery) -> None:
+    await callback.message.delete()
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("tzoff:"))
+async def cb_tz_offset(callback: types.CallbackQuery) -> None:
+    minutes = int(callback.data.split(":", 1)[1])
+    zone = dict(current_offset_options()).get(minutes)
+    if zone is None:
+        await callback.answer("Смещения изменились, открой список заново", show_alert=True)
+        return
+
+    await save_timezone(callback.from_user.id, zone)
+    await callback.message.edit_text(
+        f"✅ Часовой пояс сохранён: <code>{zone}</code> ({format_offset(minutes)})\n\n"
+        f"Курсы будут приходить каждый день в 5:00 утра по твоему времени.",
+        parse_mode="HTML",
+    )
+    await callback.answer("Сохранено!")
+
+
 @dp.message(F.text)
-async def handle_timezone(message: types.Message, state: FSMContext) -> None:
+async def handle_timezone(message: types.Message) -> None:
     tz_input = (message.text or "").strip()
 
     if tz_input.startswith("/"):
         await message.answer(
-            "Пожалуйста, введите часовой пояс, например: <code>Europe/Moscow</code>",
+            "Пожалуйста, введите часовой пояс, например: <code>Europe/Moscow</code>, "
+            "или нажмите «🕒 Изменить часовой пояс».",
             parse_mode="HTML",
         )
         return
@@ -293,31 +511,22 @@ async def handle_timezone(message: types.Message, state: FSMContext) -> None:
     except Exception:
         await message.answer(
             "❌ Не удалось распознать часовой пояс. Попробуйте еще раз, например: "
-            "<code>Europe/Moscow</code>",
+            "<code>Europe/Moscow</code>, или нажмите «🕒 Изменить часовой пояс».",
             parse_mode="HTML",
         )
         return
 
-    user_id = message.from_user.id
-    user_timezones[user_id] = tz_input
-    await db_upsert_user(user_id, tz_input)
-
-    # one job per timezone: idempotent, safe to call repeatedly
-    scheduler.add_job(
-        broadcast_to_timezone,
-        trigger="cron",
-        hour=REFRESH_HOUR,
-        minute=REFRESH_MINUTE,
-        args=[tz_input],
-        id=f"tz_{tz_input}",
-        replace_existing=True,
-        timezone=tz,
+    await save_timezone(message.from_user.id, tz_input)
+    offset = datetime.now(timezone.utc).astimezone(tz).utcoffset() or timedelta(0)
+    minutes = int(offset.total_seconds() // 60)
+    await message.answer(
+        f"✅ Часовой пояс сохранён: <code>{tz_input}</code> ({format_offset(minutes)})",
+        parse_mode="HTML",
+        reply_markup=main_keyboard,
     )
 
-    await message.answer("✅ Часовой пояс сохранен!", parse_mode="HTML")
 
-
-# ---------- main ----------
+# main
 def restore_jobs_from_db() -> None:
     """Recreate one cron job per distinct timezone found in the DB."""
     tz_names = set(user_timezones.values())
@@ -370,7 +579,7 @@ async def main() -> None:
         timezone=REFRESH_TZ,
     )
 
-    # restore per-timezone broadcasts
+    # restore per timezone broadcasts
     restore_jobs_from_db()
 
     scheduler.start()

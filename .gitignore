@@ -5,3 +5,4 @@ bot.log*
 .env
 venv/
 __pycache__/
+Gold/
