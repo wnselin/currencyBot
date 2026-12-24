@@ -12,13 +12,13 @@ anyone.
 ## Features
 
 - Daily USD/RUB, EUR/RUB, GBP/RUB and CNY/RUB rates at 5:00 AM in each user's own timezone
-- Official Bank of Russia rates — one request per day (05:00 MSK), cached
+- Official Bank of Russia rates, one request per day (05:00 MSK), cached
 - Inline timezone picker: all UTC offsets currently present in the IANA
   database, sorted ascending, with pagination; typing an IANA zone name
   (e.g. `Asia/Yekaterinburg`) also works
 - Reply keyboard with «Изменить часовой пояс» (change timezone)
-- One scheduled job per timezone — scales cleanly across many users
-- SQLite storage (async via `aiosqlite`) — subscribers survive restarts
+- One scheduled job per timezone, scales cleanly across many users
+- SQLite storage (async via `aiosqlite`), subscribers survive restarts
 - Automatic daily database backups at 03:00 MSK, with retention
 - Respects Telegram rate limits via a configurable delay between messages
 - Handles blocked users, retries, and Telegram `RetryAfter` automatically
@@ -41,7 +41,7 @@ Bot UI messages are in Russian.
 
 ## Scale
 
-This bot is designed for **small to medium audiences** — roughly up to a few
+This bot is designed for **small to medium audiences**, roughly up to a few
 thousand users.
 
 - **CBR feed**: 1 request per day, free and keyless.
@@ -142,12 +142,12 @@ Any plain text message is interpreted as an IANA timezone name
 
 ## Data & backups
 
-- `bot.db` — SQLite database with the subscriber list
-- `backups/` — timestamped snapshots (`bot_YYYYMMDD_HHMMSS.db.bak`),
+- `bot.db`, SQLite database with the subscriber list
+- `backups/`, timestamped snapshots (`bot_YYYYMMDD_HHMMSS.db.bak`),
   created via SQLite's online backup API for consistency
-- `bot.log`, `bot.log.1`, … — rotating application logs
+- `bot.log`, `bot.log.1`, …, rotating application logs
 
-None of these should be committed to Git — see `.gitignore`.
+None of these should be committed to Git, see `.gitignore`.
 
 ## Notes on rate limits
 
