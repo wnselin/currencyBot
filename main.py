@@ -57,6 +57,9 @@ rate_cache: dict = {"rates": None, "date": None}
 # in memory mirror of the DB for fast broadcast lookups: {user_id: "Europe/Moscow"}
 user_timezones: dict[int, str] = {}
 
+# last local date a digest was delivered: {user_id: "YYYY-MM-DD"}
+last_sent_dates: dict[int, str] = {}
+
 # single shared DB connection, opened in main()
 _db: aiosqlite.Connection | None = None
 
@@ -161,6 +164,11 @@ async def db_init() -> None:
         )
         """
     )
+    # migration: track the last date a digest was delivered (per user's local day)
+    async with _db.execute("PRAGMA table_info(users)") as cursor:
+        columns = {row["name"] for row in await cursor.fetchall()}
+    if "last_sent_date" not in columns:
+        await _db.execute("ALTER TABLE users ADD COLUMN last_sent_date TEXT")
     await _db.commit()
     logger.info("Database initialized at %s", DB_PATH)
 
@@ -177,6 +185,22 @@ async def db_load_users() -> dict[int, str]:
     async with db().execute("SELECT user_id, timezone FROM users") as cursor:
         rows = await cursor.fetchall()
     return {int(row["user_id"]): row["timezone"] for row in rows}
+
+
+async def db_load_sent_dates() -> dict[int, str]:
+    async with db().execute(
+        "SELECT user_id, last_sent_date FROM users WHERE last_sent_date IS NOT NULL"
+    ) as cursor:
+        rows = await cursor.fetchall()
+    return {int(row["user_id"]): row["last_sent_date"] for row in rows}
+
+
+async def db_mark_sent(user_id: int, local_date: str) -> None:
+    await db().execute(
+        "UPDATE users SET last_sent_date = ? WHERE user_id = ?",
+        (local_date, user_id),
+    )
+    await db().commit()
 
 
 async def db_upsert_user(user_id: int, tz_name: str) -> None:
@@ -410,6 +434,7 @@ async def send_to_user(user_id: int, text: str) -> bool:
             return False
     except TelegramForbiddenError:
         user_timezones.pop(user_id, None)
+        last_sent_dates.pop(user_id, None)
         await db_delete_user(user_id)
         logger.info("User %s blocked the bot, removed", user_id)
         return False
@@ -420,16 +445,30 @@ async def send_to_user(user_id: int, text: str) -> bool:
 
 async def broadcast_to_timezone(tz_name: str) -> None:
     async with _broadcast_lock:
-        recipients = [uid for uid, tz in user_timezones.items() if tz == tz_name]
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            logger.warning("Unknown timezone %s, skipping broadcast", tz_name)
+            return
+        local_date = datetime.now(timezone.utc).astimezone(tz).strftime("%Y-%m-%d")
+
+        # at most one digest per user per local calendar day: switching the
+        # timezone during the day must not trigger a second digest
+        recipients = [
+            uid for uid, t in user_timezones.items()
+            if t == tz_name and last_sent_dates.get(uid) != local_date
+        ]
         if not recipients:
-            logger.info("No recipients in %s, skipping", tz_name)
+            logger.info("No recipients in %s (or already sent today), skipping", tz_name)
             return
 
         text = await build_rate_message()
         logger.info("Broadcasting to %d users in %s", len(recipients), tz_name)
 
         for i, user_id in enumerate(recipients):
-            await send_to_user(user_id, text)
+            if await send_to_user(user_id, text):
+                last_sent_dates[user_id] = local_date
+                await db_mark_sent(user_id, local_date)
             if i < len(recipients) - 1:
                 await asyncio.sleep(SEND_DELAY)
 
@@ -554,11 +593,12 @@ def restore_jobs_from_db() -> None:
 
 
 async def main() -> None:
-    global user_timezones
+    global user_timezones, last_sent_dates
 
     # init DB and load users into memory
     await db_init()
     user_timezones = await db_load_users()
+    last_sent_dates = await db_load_sent_dates()
     logger.info("Loaded %d users from DB", len(user_timezones))
 
     # global daily rate refresh at 05:00 MSK
