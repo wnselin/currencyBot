@@ -290,7 +290,7 @@ async def build_rate_message() -> str:
     if rate_cache["rates"] is None:
         return "⚠️ Не удалось получить актуальные курсы. Попробуйте позже."
 
-    lines = ["💰 <b>Доброе утро!</b>\n", f"Курсы ЦБ РФ на <b>{rate_cache['date']}</b>:\n"]
+    lines = ["💰 <b>Доброе утро!</b>\n", "<b>Свежие курсы ЦБ</b>:\n"]
     for code, emoji, name in CURRENCIES:
         value = f"{rate_cache['rates'][code]:.2f}".replace(".", ",")
         lines.append(f"{emoji} {name}: <b>{value} ₽</b>")
