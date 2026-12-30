@@ -21,6 +21,8 @@ Los mensajes del bot están en ruso.
   también se puede escribir el nombre IANA de la zona (p. ej., `Asia/Yekaterinburg`)
 - Teclado de respuesta con «Изменить часовой пояс» (cambiar la zona horaria)
 - Una tarea programada por zona horaria: escala bien con muchos usuarios
+- Como máximo un resumen por usuario y día local: cambiar de zona horaria
+  a mitad del día nunca provoca un segundo mensaje
 - Almacenamiento en SQLite (asíncrono con `aiosqlite`): los suscriptores sobreviven a los reinicios
 - Copias de seguridad automáticas de la base de datos a las 03:00 MSK, con retención
 - Respeta los límites de Telegram mediante un retardo configurable entre mensajes

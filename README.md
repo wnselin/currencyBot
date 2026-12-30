@@ -18,6 +18,8 @@ anyone.
   (e.g. `Asia/Yekaterinburg`) also works
 - Reply keyboard with «Изменить часовой пояс» (change timezone)
 - One scheduled job per timezone - scales cleanly across many users
+- At most one digest per user per local day: switching timezone mid-day
+  never triggers a second message
 - SQLite storage (async via `aiosqlite`) - subscribers survive restarts
 - Automatic daily database backups at 03:00 MSK, with retention
 - Respects Telegram rate limits via a configurable delay between messages
